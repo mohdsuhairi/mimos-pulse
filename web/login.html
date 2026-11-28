@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="icon" href="/favicon.png">
+<script src="/config.js"></script>
+<title>Sign in · {app}</title></head>
+<body>
+<header class="topbar"><a class="logo" href="/"><img class="logo-img" src="/img/logo.png" alt="MIMOS Academy"><span class="logo-app" data-brand="app"></span></a></header>
+<div class="auth-wrap">
+  <div class="card auth-card">
+    <div class="tabs" id="tabs"><button type="button" data-t="login" class="on">Sign in</button><button type="button" data-t="signup">Create account</button></div>
+    <form id="form" class="stack">
+      <div class="su hidden"><label class="field" for="name">Full name</label><input class="input" id="name" autocomplete="name"></div>
+      <div><label class="field" for="email">Email</label><input class="input" id="email" type="email" autocomplete="email" required></div>
+      <div><label class="field" for="password">Password</label><input class="input" id="password" type="password" autocomplete="current-password" required minlength="8"></div>
+      <div class="error" id="err"></div>
+      <button class="btn primary" style="width:100%" id="submit">Sign in</button>
+    </form>
+    <div id="sent" class="hidden stack"><h2>Check your email</h2><p class="muted">We sent you a link to confirm your account. Open it, then come back here to sign in.</p>
+      <button class="btn" id="back">Back to sign in</button></div>
+  </div>
+</div>
+<script src="/js/core.js"></script>
+<script>
+let mode = location.hash === '#signup' ? 'signup' : 'login';
+if (P.cfg.allowSignup === false) P.$('#tabs').classList.add('hidden');
+function setMode(m) {
+  mode = m;
+  P.$$('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === m));
+  P.$$('.su').forEach((el) => el.classList.toggle('hidden', m !== 'signup'));
+  P.$('#submit').textContent = m === 'signup' ? 'Create account' : 'Sign in';
+  P.$('#password').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+  P.$('#err').textContent = '';
+}
+setMode(mode);
+if (SB.user()) location.href = '/dashboard';
+if (!SB.configured()) P.$('#err').textContent = 'This site is not connected to its database yet. Follow the setup guide (SETUP-NETLIFY.md).';
+P.$$('#tabs button').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.t)));
+P.$('#back').onclick = () => { P.$('#sent').classList.add('hidden'); P.$('#form').classList.remove('hidden'); setMode('login'); };
+P.$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  P.$('#submit').disabled = true;
+  P.$('#err').textContent = '';
+  try {
+    const email = P.$('#email').value.trim();
+    const password = P.$('#password').value;
+    if (mode === 'signup') {
+      if (!P.$('#name').value.trim()) throw new Error('Please enter your name.');
+      if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+      const r = await SB.signUp(email, password, P.$('#name').value.trim());
+      if (r.confirmEmail) { P.$('#form').classList.add('hidden'); P.$('#sent').classList.remove('hidden'); return; }
+    } else {
+      await SB.signIn(email, password);
+    }
+    location.href = '/dashboard';
+  } catch (err) { P.$('#err').textContent = err.message; }
+  finally { P.$('#submit').disabled = false; }
+});
+</script>
+</body></html>

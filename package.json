@@ -6,7 +6,10 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "load-test": "node scripts/load-test.js"
+    "load-test": "node scripts/load-test.js",
+    "build:netlify": "node scripts/netlify-build.js",
+    "dev:netlify": "node scripts/local/dev-server.js",
+    "load-test:netlify": "node scripts/local/load-test-netlify.js"
   },
   "dependencies": {
     "express": "^4.22.3",
@@ -14,6 +17,8 @@
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
+    "pg": "^8.23.1",
+    "qrcode-generator": "^2.0.4",
     "socket.io-client": "^4.8.4"
   },
   "engines": {

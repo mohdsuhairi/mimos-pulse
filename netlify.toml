@@ -1,0 +1,43 @@
+# Netlify edition: static site in /web talking directly to Supabase.
+[build]
+  publish = "web"
+  command = "node scripts/netlify-build.js"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[redirects]]
+  from = "/j/*"
+  to = "/join.html"
+  status = 200
+
+[[redirects]]
+  from = "/j"
+  to = "/join.html"
+  status = 200
+
+[[redirects]]
+  from = "/edit/*"
+  to = "/editor.html"
+  status = 200
+
+[[redirects]]
+  from = "/present/*"
+  to = "/present.html"
+  status = 200
+
+[[redirects]]
+  from = "/results/*"
+  to = "/results.html"
+  status = 200
+
+[[headers]]
+  for = "/config.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"

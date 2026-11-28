@@ -1,0 +1,85 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="icon" href="/favicon.png">
+<script src="/config.js"></script>
+<title>Results · {app}</title></head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/dashboard"><img class="logo-img" src="/img/logo.png" alt="MIMOS Academy"><span class="logo-app" data-brand="app"></span></a>
+  <span class="spacer"></span>
+  <a class="btn sm" href="/dashboard">My presentations</a>
+</header>
+<div class="container light">
+  <div class="row" style="margin-bottom:6px"><h1 style="margin:0" id="title">Results</h1><span class="spacer"></span>
+    <button class="btn" id="csv" disabled>Download CSV</button><button class="btn" onclick="print()">Print / PDF</button></div>
+  <p class="muted" id="meta"></p>
+  <div id="slides"></div>
+</div>
+<script src="/js/core.js"></script>
+<script src="/js/render.js"></script>
+<script>
+SB.requireUser();
+const id = +P.pathId();
+let data = null;
+
+SB.rpc('session_results', { p_session: id }, { auth: true }).then((r) => {
+  data = r;
+  P.$('#title').textContent = r.title;
+  P.$('#meta').textContent = `${P.fmtDate(r.startedAt)} · code ${r.code} · ${r.participants.length} participants${r.endedAt ? '' : ' · still live'}`;
+  P.$('#csv').disabled = false;
+  const wrap = P.$('#slides');
+  r.slides.forEach((slide, i) => {
+    if (slide.type === 'content') return;
+    const resp = r.responses.filter((x) => x.slideId === slide.id);
+    const qs = r.questions.filter((x) => x.slideId === slide.id);
+    const results = AGG.aggregate(slide, resp, qs, (r.state.hidden || {})[slide.id], r.leaderboard.slice(0, 10));
+    const card = document.createElement('div');
+    card.className = 'card results-slide';
+    const count = slide.type === 'leaderboard' ? '' : `<span class="badge">${results.total || 0} ${slide.type === 'qa' ? 'questions' : 'responses'}</span>`;
+    card.innerHTML = `<div class="row"><span class="small muted">${i + 1} · ${P.TYPE_INFO[slide.type].label}</span>${count}</div>
+      <h2 style="margin-top:6px">${P.esc(slide.question || 'Untitled')}</h2><div class="viz"></div>`;
+    wrap.appendChild(card);
+    const viz = card.querySelector('.viz');
+    if (['open', 'qa', 'leaderboard'].includes(slide.type)) viz.style.height = 'auto';
+    R.render(viz, slide, results, { reveal: slide.type === 'quiz' });
+  });
+}).catch((e) => { P.$('#title').textContent = e.message; });
+
+const cell = (v) => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@]/.test(s)) s = "'" + s; // stop spreadsheet formula injection
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+P.$('#csv').onclick = () => {
+  const r = data;
+  const names = new Map(r.participants.map((p) => [p.pid, p.name]));
+  const rows = [['Slide #', 'Slide type', 'Question', 'Participant', 'Answer', 'Correct', 'Points']];
+  r.slides.forEach((s, i) => {
+    r.responses.filter((x) => x.slideId === s.id).forEach(({ pid, data: d }) => {
+      let answer = '';
+      if (s.type === 'poll') answer = (d.choices || []).map((c) => (s.options[c] || {}).text).join(' | ');
+      if (s.type === 'quiz') answer = (s.options[d.choice] || {}).text;
+      if (s.type === 'wordcloud' || s.type === 'open') answer = (d.items || []).join(' | ');
+      if (s.type === 'scale') answer = s.statements.map((t, j) => `${t}: ${d.ratings[j] == null ? '-' : d.ratings[j]}`).join(' | ');
+      rows.push([i + 1, P.TYPE_INFO[s.type].label, s.question, names.get(pid) || 'Guest', answer,
+        s.type === 'quiz' ? (d.choice === s.correct ? 'yes' : 'no') : '', s.type === 'quiz' ? d.points || 0 : '']);
+    });
+    r.questions.filter((x) => x.slideId === s.id).forEach((x) => {
+      rows.push([i + 1, 'Q&A', s.question, x.author || 'Anonymous', x.text, '', `${x.votes} votes${x.answered ? ', answered' : ''}${x.hidden ? ', hidden' : ''}`]);
+    });
+  });
+  rows.push([]);
+  rows.push(['Leaderboard']);
+  r.leaderboard.forEach((p) => rows.push([p.rank, '', '', p.name, '', '', p.score]));
+  const blob = new Blob(['﻿' + rows.map((row) => row.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${r.title.replace(/[^a-z0-9]+/gi, '-').slice(0, 50)}-${r.code}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+</script>
+</body></html>
