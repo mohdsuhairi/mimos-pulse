@@ -231,7 +231,7 @@ app.get('/api/sessions/:id/export.csv', auth.requireUser, (req, res) => {
 app.get('/qr/:code.svg', async (req, res) => {
   const code = String(req.params.code).replace(/\D/g, '').slice(0, 8);
   const url = `${req.protocol}://${req.get('host')}/j/${code}`;
-  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#0b1f3a', light: '#ffffff' } });
+  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#1c1a1b', light: '#ffffff' } });
   res.setHeader('Content-Type', 'image/svg+xml');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.send(svg);

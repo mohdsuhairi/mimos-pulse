@@ -1,5 +1,7 @@
 # MIMOS Pulse
 
+![MIMOS Academy](public/img/logo.png)
+
 Live audience interaction for training sessions: polls, timed quizzes with a leaderboard, word clouds, open-ended answers, Q&A with upvotes and rating scales. Participants join from a phone browser with a 6-digit code or QR code, no account needed. Trainers sign in, build presentations, reuse them, and download results as CSV.
 
 ## Run locally
