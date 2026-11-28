@@ -17,7 +17,7 @@ async function call(fn, args, token) {
   const t = Date.now();
   calls++;
   const res = await fetch(`${BASE}/rest/v1/rpc/${fn}`, { method: 'POST',
-    headers: { apikey: KEY, Authorization: `Bearer ${token || KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args) });
+    headers: { apikey: KEY, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(args) });
   const j = await res.json().catch(() => null);
   lat.push(Date.now() - t);
   if (!res.ok) throw new Error(`${fn}: ${j && j.message}`);

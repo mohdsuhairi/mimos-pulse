@@ -7,9 +7,9 @@ This edition is a static website (hosted free on Netlify) that keeps its data in
 1. Go to <https://supabase.com>, sign up (GitHub sign-in is fine) and click **New project**.
 2. Name it `mimos-pulse`, choose a strong database password (store it somewhere safe), and pick the region **Southeast Asia (Singapore)**. Click **Create new project** and wait about 2 minutes.
 3. In the left menu open **SQL Editor**, click **New query**, paste the whole contents of [`supabase/schema.sql`](supabase/schema.sql) and click **Run**. You should see "Success. No rows returned".
-4. Open **Project Settings → API** (or **Connect**) and copy two values:
-   * **Project URL**, for example `https://abcdxyz.supabase.co`
-   * **anon public** key (a long text starting with `eyJ…`). This key is safe to put in a website. Do **not** use the `service_role` key.
+4. Copy two values (keep them in a Notepad file for step 2):
+   * **Project URL**: click the **Connect** button at the top of the project page; the URL looks like `https://abcdxyz.supabase.co`. It is also under **Project Settings (gear icon) → Data API**.
+   * **Public key**: open **Project Settings (gear icon) → API Keys** and copy the **Publishable key** (starts with `sb_publishable_`). Older projects show an **anon public** key starting with `eyJ` instead; either works. These keys are safe to put in a website. Never use the **secret** or **service_role** key.
 
 ## 2. Publish the website (Netlify)
 
@@ -20,7 +20,7 @@ This edition is a static website (hosted free on Netlify) that keeps its data in
    | Key | Value |
    |---|---|
    | `SUPABASE_URL` | the Project URL from step 1.4 |
-   | `SUPABASE_ANON_KEY` | the anon public key from step 1.4 |
+   | `SUPABASE_ANON_KEY` | the publishable (or anon) key from step 1.4 |
 
 4. Click **Deploy**. After a minute you get an address like `https://mimos-pulse-123.netlify.app`. You can rename it under **Site configuration → Change site name**, or attach your own domain.
 

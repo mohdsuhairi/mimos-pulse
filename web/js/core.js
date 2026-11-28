@@ -78,7 +78,8 @@ window.SB = (function () {
     if (!configured()) throw new Error('The app is not connected to its database yet. See the setup guide.');
     const res = await fetch(`${url}/auth/v1/${path}`, {
       method: 'POST',
-      headers: { apikey: key, 'Content-Type': 'application/json', Authorization: `Bearer ${token || key}` },
+      // Only the user's own token goes in Authorization: new Supabase "publishable" keys are not JWTs.
+      headers: { apikey: key, 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: JSON.stringify(body || {}),
     });
     let j = {};
@@ -126,14 +127,14 @@ window.SB = (function () {
   // Call a database function. Trainer pages pass {auth: true}.
   async function rpc(fn, args = {}, opts = {}) {
     if (!configured()) throw new Error('The app is not connected to its database yet. See the setup guide.');
-    let bearer = key;
+    let bearer = null;
     if (opts.auth) {
       bearer = await token();
       if (!bearer) { location.href = '/login'; throw new Error('Please sign in.'); }
     }
     const res = await fetch(`${url}/rest/v1/rpc/${fn}`, {
       method: 'POST',
-      headers: { apikey: key, Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: { apikey: key, 'Content-Type': 'application/json', Accept: 'application/json', ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
       body: JSON.stringify(args),
     });
     const text = await res.text();
