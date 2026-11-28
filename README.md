@@ -4,7 +4,17 @@
 
 Live audience interaction for training sessions: polls, timed quizzes with a leaderboard, word clouds, open-ended answers, Q&A with upvotes and rating scales. Participants join from a phone browser with a 6-digit code or QR code, no account needed. Trainers sign in, build presentations, reuse them, and download results as CSV.
 
-## Run locally
+## Two editions in this repository
+
+| | Free edition (`web/` + `supabase/`) | Server edition (`src/` + `public/`) |
+|---|---|---|
+| Hosting | Netlify free + Supabase free | One small Node.js server, about US$8/month |
+| Updates on phones | Within about 2 seconds (phones check every 1.5 s) | Instant (WebSockets) |
+| Setup | [SETUP-NETLIFY.md](SETUP-NETLIFY.md) | See "Run locally" and "Hosting" below |
+
+Both have the same features and the same MIMOS Academy look. Trainer accounts and data are not shared between editions.
+
+## Server edition: run locally
 
 Requires Node.js 22.5 or newer (uses the built-in SQLite driver, so there is nothing to compile).
 
@@ -29,7 +39,7 @@ Right arrow / Space: next slide · Left arrow: previous · H: show or hide resul
 | `ALLOW_SIGNUP` | true | Set to `false` to close sign-up entirely |
 | `NODE_ENV` | | Set to `production` when hosted (secure cookies, page caching) |
 
-## Hosting
+## Server edition: hosting
 
 It is a single Node.js process with Socket.IO and SQLite, so it needs one always-on server with a persistent disk.
 

@@ -1,0 +1,231 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/css/app.css">
+<link rel="icon" href="/favicon.png">
+<script src="/config.js"></script>
+<title>Presenting · {app}</title></head>
+<body class="present">
+<div class="pres-top" id="top">
+  <span class="logo-mark"></span>
+  <div class="join-hint" id="joinHint">Join at <b id="hostName" style="letter-spacing:0;font-size:1.15rem;color:#fff"></b> with code <b id="codeTop"></b></div>
+  <span class="spacer"></span>
+  <span id="qrSmall" style="display:block;width:48px;height:48px;background:#fff;border-radius:6px;padding:3px"></span>
+  <div class="counter" title="Participants connected now">👥 <span id="online">0</span></div>
+</div>
+<div class="pres-stage">
+  <h1 id="question"></h1>
+  <div class="pres-body" id="body"></div>
+</div>
+<div class="pres-bar">
+  <button class="btn" id="prev" title="Previous (←)">◀</button>
+  <span id="pos" style="min-width:64px;text-align:center;font-weight:600"></span>
+  <button class="btn" id="next" title="Next (→ or Space)">▶</button>
+  <span style="width:12px"></span>
+  <span id="quizCtl"></span>
+  <button class="btn" id="tResults" title="Show or hide results (H)">Results</button>
+  <button class="btn" id="tLock" title="Stop accepting answers">Lock</button>
+  <button class="btn" id="reset" title="Clear answers for this slide">Reset</button>
+  <span class="spacer"></span>
+  <span id="respCount" class="small" style="opacity:.8"></span>
+  <button class="btn" id="tJoin" title="Show join screen (J)">Join screen</button>
+  <button class="btn" id="fs" title="Full screen (F)">⛶</button>
+  <button class="btn" id="end">End</button>
+</div>
+<script src="/vendor/qrcode.js"></script>
+<script src="/js/core.js"></script>
+<script src="/js/render.js"></script>
+<script>
+SB.requireUser();
+const code = P.pathId();
+const joinUrl = `${location.origin}/j/${code}`;
+const qr = P.qrSvg(joinUrl);
+let S = null;          // latest presenter state
+let skew = 0;          // server clock - local clock
+let showJoin = false;
+let lastKey = '';
+let tick = null;
+
+P.$('#hostName').textContent = location.host + '/j';
+P.$('#codeTop').textContent = code.replace(/(\d{3})(\d{3})/, '$1 $2');
+P.$('#qrSmall').innerHTML = qr;
+
+// Poll the database about once a second for answers and state.
+let polling = false;
+let failures = 0;
+async function poll() {
+  if (polling) return;
+  polling = true;
+  try {
+    const r = await SB.rpc('presenter_poll', { p_code: code }, { auth: true });
+    failures = 0;
+    apply(r);
+  } catch (e) {
+    failures++;
+    if (/not available/i.test(e.message)) {
+      document.body.innerHTML = '<div class="center-msg" style="height:100vh">This session has ended or is not available.&nbsp;<a href="/dashboard" style="color:#fff">Back to dashboard</a></div>';
+      clearInterval(pollTimer);
+    } else if (failures === 3) P.toast('Connection problem, retrying…');
+  } finally { polling = false; }
+}
+const pollTimer = setInterval(poll, 1000);
+poll();
+
+async function cmd(c, extra = {}) {
+  try {
+    const r = await SB.rpc('presenter_cmd', { p_code: code, p_cmd: c, p_args: extra }, { auth: true });
+    if (c === 'end') { clearInterval(pollTimer); location.href = '/results/' + r.sessionId; return; }
+    polling = false;
+    poll();
+  } catch (e) { P.toast(e.message); }
+}
+
+function apply(r) {
+  const slide = r.slides[r.state.current];
+  r.results = slide ? AGG.aggregate(slide, r.responses, r.questions, (r.state.hidden || {})[slide.id], r.leaderboard) : null;
+  skew = r.now - Date.now();
+  // Close the quiz early once everyone connected has answered.
+  if (slide && r.quiz && r.quiz.phase === 'open' && r.results.total > 0 && r.results.total >= r.online && autoClosed !== r.quiz.startedAt) {
+    autoClosed = r.quiz.startedAt;
+    cmd('quizClose');
+  }
+  const sig = JSON.stringify([r.state, r.results, r.online, r.joined, r.quiz, r.leaderboard]);
+  S = r;
+  if (sig === lastSig) return;
+  lastSig = sig;
+  render();
+}
+let lastSig = '';
+let autoClosed = null;
+
+function render() {
+  if (!S) return;
+  const st = S.state;
+  const slide = S.slides[st.current];
+  P.$('#online').textContent = S.online;
+  P.$('#pos').textContent = `${st.current + 1} / ${S.slides.length}`;
+  P.$('#prev').disabled = st.current === 0;
+  P.$('#next').disabled = st.current >= S.slides.length - 1;
+  P.$('#tResults').classList.toggle('on', st.showResults);
+  P.$('#tLock').classList.toggle('on', st.locked);
+  P.$('#tLock').textContent = st.locked ? 'Locked' : 'Lock';
+  P.$('#tJoin').classList.toggle('on', showJoin);
+
+  const res = S.results || {};
+  const interactive = ['poll', 'quiz', 'wordcloud', 'open', 'scale', 'qa'].includes(slide.type);
+  P.$('#respCount').textContent = interactive ? `${res.total || 0} ${slide.type === 'qa' ? 'questions' : 'responses'}` : '';
+  P.$('#tResults').classList.toggle('hidden', !interactive || slide.type === 'quiz');
+  P.$('#tLock').classList.toggle('hidden', !interactive || slide.type === 'quiz');
+  P.$('#reset').classList.toggle('hidden', !interactive);
+
+  const body = P.$('#body');
+  if (showJoin) {
+    P.$('#question').textContent = 'Join this session';
+    body.innerHTML = `<div class="big-join"><div class="qr-big">${qr}</div><div>
+      <div style="font-size:1.6rem;opacity:.85">Go to <b>${P.esc(location.host)}/j</b></div>
+      <div style="font-size:1.3rem;opacity:.7;margin-top:8px">and enter the code</div>
+      <div class="code">${code.replace(/(\d{3})(\d{3})/, '$1 $2')}</div>
+      <div style="font-size:1.2rem;opacity:.75">${S.online} joined</div></div></div>`;
+    P.$('#quizCtl').innerHTML = '';
+    lastKey = 'join';
+    return;
+  }
+
+  P.$('#question').textContent = slide.question || (slide.type === 'content' ? '' : 'Untitled');
+
+  // Quiz controls
+  clearInterval(tick);
+  P.$('#quizCtl').innerHTML = '';
+  if (slide.type === 'quiz') return renderQuiz(slide, res, body);
+
+  const key = `${slide.id}:${st.showResults}`;
+  if (interactive && !st.showResults) {
+    body.innerHTML = `<div class="center-msg"><div><div style="font-size:4rem;font-weight:800;color:var(--accent-2)">${res.total || 0}</div>${slide.type === 'qa' ? 'questions' : 'responses'} so far<br><span class="small">Results are hidden. Press H to show them.</span></div></div>`;
+  } else {
+    if (key !== lastKey && slide.type === 'poll') body.innerHTML = '';
+    R.render(body, slide, res, { moderate: true, percent: slide.type === 'poll' && slide.allowMultiple === false, leaderboard: S.leaderboard });
+  }
+  lastKey = key;
+  return undefined;
+}
+
+function renderQuiz(slide, res, body) {
+  const q = S.quiz || { phase: 'ready' };
+  const ctl = P.$('#quizCtl');
+  if (q.phase === 'ready') {
+    ctl.innerHTML = '<button class="btn accent" id="qStart">Start question</button>';
+    body.innerHTML = `<div class="center-msg"><div><div style="font-size:1.3rem;opacity:.8;margin-bottom:24px">${slide.options.length} options · ${slide.timeLimit} seconds · up to ${slide.points} points</div>
+      <button class="btn accent lg" id="qStart2">Start question</button></div></div>`;
+    lastKey = '';
+  } else if (q.phase === 'open') {
+    ctl.innerHTML = '<button class="btn" id="qClose">Stop timer</button>';
+    const draw = () => {
+      const t = Date.now() + skew;
+      const pre = Math.ceil((q.startedAt - t) / 1000);
+      const left = Math.max(0, Math.ceil((q.endsAt - t) / 1000));
+      body.innerHTML = `<div class="center-msg"><div>${pre > 0
+        ? `<div style="font-size:1.4rem;opacity:.8">Get ready…</div><div class="timer" style="font-size:7rem">${pre}</div>`
+        : `<div class="timer" style="font-size:7rem">${left}</div><div style="font-size:1.4rem">${res.total || 0} of ${S.online} answered</div>`}</div></div>`;
+    };
+    draw();
+    tick = setInterval(draw, 250);
+    lastKey = '';
+  } else if (q.phase === 'closed') {
+    ctl.innerHTML = '<button class="btn accent" id="qReveal">Reveal answer</button>';
+    body.innerHTML = `<div class="center-msg"><div><div style="font-size:2.4rem;font-weight:800">Time's up!</div>
+      <div style="margin:12px 0 24px">${res.total || 0} answered</div><button class="btn accent lg" id="qReveal2">Reveal answer</button></div></div>`;
+    lastKey = '';
+  } else {
+    ctl.innerHTML = '<button class="btn" id="qStart">Run again</button>';
+    if (lastKey !== `${slide.id}:rev`) body.innerHTML = '';
+    R.render(body, slide, res, { reveal: true });
+    lastKey = `${slide.id}:rev`;
+  }
+  return undefined;
+}
+
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.id === 'qStart' || b.id === 'qStart2') cmd('quizStart');
+  if (b.id === 'qClose') cmd('quizClose');
+  if (b.id === 'qReveal' || b.id === 'qReveal2') cmd('quizReveal');
+  if (b.dataset.hide) cmd('hide', { id: b.dataset.hide });
+  if (b.dataset.answered) cmd('answered', { id: b.dataset.answered });
+});
+P.$('#body').addEventListener('click', (e) => {
+  const w = e.target.closest('.cloud span.mod');
+  if (w) cmd('hide', { id: w.dataset.w });
+});
+
+const go = (d) => { if (!S) return; showJoin = false; const i = S.state.current + d; if (i >= 0 && i < S.slides.length) cmd('goto', { index: i }); };
+P.$('#prev').onclick = () => go(-1);
+P.$('#next').onclick = () => go(1);
+P.$('#tResults').onclick = () => cmd('toggle', { key: 'showResults' });
+P.$('#tLock').onclick = () => cmd('toggle', { key: 'locked' });
+P.$('#tJoin').onclick = () => { showJoin = !showJoin; render(); };
+const fullscreen = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+P.$('#fs').onclick = fullscreen;
+P.$('#reset').onclick = (e) => {
+  const b = e.currentTarget;
+  if (b.dataset.confirm) { cmd('reset'); delete b.dataset.confirm; b.textContent = 'Reset'; return; }
+  b.dataset.confirm = '1'; b.textContent = 'Confirm reset';
+  setTimeout(() => { delete b.dataset.confirm; b.textContent = 'Reset'; }, 3000);
+};
+P.$('#end').onclick = (e) => {
+  const b = e.currentTarget;
+  if (b.dataset.confirm) { cmd('end'); return; }
+  b.dataset.confirm = '1'; b.textContent = 'Click again to end';
+  setTimeout(() => { delete b.dataset.confirm; b.textContent = 'End'; }, 3000);
+};
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches('input, textarea')) return;
+  if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); go(1); }
+  if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(-1); }
+  if (e.key === 'h' || e.key === 'H') cmd('toggle', { key: 'showResults' });
+  if (e.key === 'f' || e.key === 'F') fullscreen();
+  if (e.key === 'j' || e.key === 'J') { showJoin = !showJoin; render(); }
+});
+window.addEventListener('resize', () => { lastKey = ''; render(); });
+</script>
+</body></html>
