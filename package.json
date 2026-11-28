@@ -1,0 +1,23 @@
+{
+  "name": "mimos-pulse",
+  "version": "0.1.0",
+  "description": "Live audience interaction app for training sessions",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "load-test": "node scripts/load-test.js"
+  },
+  "dependencies": {
+    "express": "^4.22.3",
+    "qrcode": "^1.5.4",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=22.5"
+  },
+  "private": true
+}

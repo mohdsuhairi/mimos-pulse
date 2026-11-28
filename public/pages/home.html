@@ -1,0 +1,39 @@
+<!doctype html><html lang="en"><head>
+<!--HEAD-->
+<title>{app}</title></head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/"><span class="logo-mark"></span><span><span data-brand="app"></span><small data-brand="org"></small></span></a>
+  <span class="spacer"></span>
+  <a class="btn sm" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.3)" href="/login">Trainer sign in</a>
+</header>
+<section class="hero">
+  <div style="max-width:1100px;margin:0 auto">
+    <h1>Make every training session interactive.</h1>
+    <p>Live polls, quizzes, word clouds and Q&amp;A. Participants join from their phones with a code, no app or account needed.</p>
+    <form class="join-box" id="joinForm">
+      <input class="input" id="code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="123456" aria-label="Join code">
+      <button class="btn accent lg" type="submit">Join</button>
+    </form>
+    <div class="error" id="err" style="color:#ffb3bf;margin-top:8px"></div>
+  </div>
+</section>
+<div class="container">
+  <div class="features">
+    <div class="card feature"><div class="dot" style="background:var(--c1)"></div><h3>Live polls</h3><p class="muted">Ask a question and watch the results move as people vote.</p></div>
+    <div class="card feature"><div class="dot" style="background:var(--c2)"></div><h3>Quizzes &amp; leaderboard</h3><p class="muted">Timed questions with points for speed and a live leaderboard.</p></div>
+    <div class="card feature"><div class="dot" style="background:var(--c3)"></div><h3>Word clouds</h3><p class="muted">Capture the mood of the room in a single word.</p></div>
+    <div class="card feature"><div class="dot" style="background:var(--c4)"></div><h3>Q&amp;A</h3><p class="muted">Participants ask and upvote questions, so you answer what matters most.</p></div>
+  </div>
+</div>
+<script src="/js/common.js"></script>
+<script>
+P.brand();
+P.$('#joinForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const code = P.$('#code').value.replace(/\D/g, '');
+  if (code.length < 6) { P.$('#err').textContent = 'Enter the 6 digit code shown on the screen.'; return; }
+  location.href = '/j/' + code;
+});
+</script>
+</body></html>

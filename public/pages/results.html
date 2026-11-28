@@ -1,0 +1,41 @@
+<!doctype html><html lang="en"><head>
+<!--HEAD-->
+<title>Results · {app}</title></head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/dashboard"><span class="logo-mark"></span><span><span data-brand="app"></span><small data-brand="org"></small></span></a>
+  <span class="spacer"></span>
+  <a class="btn sm" href="/dashboard" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.3)">My presentations</a>
+</header>
+<div class="container light">
+  <div class="row" style="margin-bottom:6px"><h1 style="margin:0" id="title">Results</h1><span class="spacer"></span>
+    <a class="btn" id="csv">Download CSV</a><button class="btn" onclick="print()">Print / PDF</button></div>
+  <p class="muted" id="meta"></p>
+  <div id="slides"></div>
+</div>
+<script src="/js/common.js"></script>
+<script src="/js/render.js"></script>
+<script>
+P.brand();
+const id = location.pathname.split('/').pop();
+P.$('#csv').href = `/api/sessions/${id}/export.csv`;
+P.api('GET', `/api/sessions/${id}/results`).then((r) => {
+  P.$('#title').textContent = r.title;
+  P.$('#meta').textContent = `${P.fmtDate(r.startedAt)} · code ${r.code} · ${r.participants} participants${r.endedAt ? '' : ' · still live'}`;
+  const wrap = P.$('#slides');
+  r.slides.forEach(({ slide, results }, i) => {
+    if (slide.type === 'content') return;
+    const card = document.createElement('div');
+    card.className = 'card results-slide';
+    const count = slide.type === 'leaderboard' ? '' : `<span class="badge">${results.total || 0} ${slide.type === 'qa' ? 'questions' : 'responses'}</span>`;
+    card.innerHTML = `<div class="row"><span class="small muted">${i + 1} · ${P.TYPE_INFO[slide.type].label}</span>${count}</div>
+      <h2 style="margin-top:6px">${P.esc(slide.question || 'Untitled')}</h2><div class="viz"></div>`;
+    wrap.appendChild(card);
+    const viz = card.querySelector('.viz');
+    if (slide.type === 'leaderboard') results = { leaderboard: r.leaderboard.slice(0, 10) };
+    if (['open', 'qa', 'leaderboard'].includes(slide.type)) viz.style.height = 'auto';
+    R.render(viz, slide, results, { reveal: slide.type === 'quiz', leaderboard: r.leaderboard });
+  });
+}).catch((e) => { P.$('#title').textContent = e.message; });
+</script>
+</body></html>

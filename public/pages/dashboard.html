@@ -1,0 +1,84 @@
+<!doctype html><html lang="en"><head>
+<!--HEAD-->
+<title>My presentations · {app}</title></head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/dashboard"><span class="logo-mark"></span><span><span data-brand="app"></span><small data-brand="org"></small></span></a>
+  <span class="spacer"></span>
+  <span id="who" class="small" style="opacity:.8"></span>
+  <button class="btn sm" id="logout" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.3)">Sign out</button>
+</header>
+<div class="container">
+  <div class="row" style="margin-bottom:20px">
+    <h1 style="margin:0">My presentations</h1>
+    <span class="spacer"></span>
+    <button class="btn primary" id="new">+ New presentation</button>
+  </div>
+  <div class="pres-grid" id="list"><p class="muted">Loading…</p></div>
+
+  <div id="historyWrap" class="card hidden" style="margin-top:28px">
+    <div class="row"><h2 style="margin:0" id="historyTitle">Past sessions</h2><span class="spacer"></span><button class="btn sm" id="closeHistory">Close</button></div>
+    <table style="width:100%;border-collapse:collapse;margin-top:12px" id="history"></table>
+  </div>
+</div>
+<script src="/js/common.js"></script>
+<script>
+P.brand();
+P.api('GET', '/api/me').then((u) => { P.$('#who').textContent = u.name; });
+P.$('#logout').onclick = async () => { await P.api('POST', '/api/logout'); location.href = '/'; };
+P.$('#new').onclick = async () => {
+  const r = await P.api('POST', '/api/presentations', { title: 'Untitled presentation' });
+  location.href = '/edit/' + r.id;
+};
+P.$('#closeHistory').onclick = () => P.$('#historyWrap').classList.add('hidden');
+
+async function load() {
+  const list = await P.api('GET', '/api/presentations');
+  const el = P.$('#list');
+  if (!list.length) { el.innerHTML = '<div class="card"><h3>No presentations yet</h3><p class="muted">Create your first one to get started.</p></div>'; return; }
+  el.innerHTML = list.map((p) => `
+    <div class="card pres-card" data-id="${p.id}">
+      <div class="row">${p.liveCode ? `<span class="badge live">Live · ${p.liveCode}</span>` : ''}<span class="badge">${p.slideCount} slide${p.slideCount === 1 ? '' : 's'}</span></div>
+      <h3>${P.esc(p.title)}</h3>
+      <div class="small muted">Edited ${P.fmtDate(p.updatedAt)}${p.runs ? ` · run ${p.runs} time${p.runs === 1 ? '' : 's'}` : ''}</div>
+      <div class="actions">
+        <button class="btn accent sm" data-act="present">${p.liveCode ? 'Resume' : 'Present'}</button>
+        <a class="btn sm" href="/edit/${p.id}">Edit</a>
+        <button class="btn sm" data-act="history">Results</button>
+        <button class="btn sm" data-act="dup">Duplicate</button>
+        <button class="btn sm danger" data-act="del">Delete</button>
+      </div>
+    </div>`).join('');
+}
+
+P.$('#list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const card = btn.closest('[data-id]');
+  const id = card.dataset.id;
+  const act = btn.dataset.act;
+  try {
+    if (act === 'present') {
+      const r = await P.api('POST', `/api/presentations/${id}/start`);
+      location.href = '/present/' + r.code;
+    } else if (act === 'dup') {
+      await P.api('POST', `/api/presentations/${id}/duplicate`); load();
+    } else if (act === 'del') {
+      if (btn.dataset.confirm) { await P.api('DELETE', `/api/presentations/${id}`); load(); }
+      else { btn.dataset.confirm = '1'; btn.textContent = 'Click again to delete'; setTimeout(() => { delete btn.dataset.confirm; btn.textContent = 'Delete'; }, 3000); }
+    } else if (act === 'history') {
+      const rows = await P.api('GET', `/api/presentations/${id}/sessions`);
+      P.$('#historyTitle').textContent = 'Past sessions: ' + card.querySelector('h3').textContent;
+      P.$('#history').innerHTML = rows.length ? `<tr class="small muted" style="text-align:left"><th>Started</th><th>Code</th><th>Participants</th><th>Status</th><th></th></tr>` +
+        rows.map((r) => `<tr style="border-top:1px solid var(--line)"><td style="padding:8px 0">${P.fmtDate(r.started_at)}</td><td>${r.code}</td><td>${r.participants}</td>
+          <td>${r.ended_at ? 'Ended' : '<span class="badge live">Live</span>'}</td>
+          <td style="text-align:right"><a class="btn sm" href="/results/${r.id}">View results</a> <a class="btn sm" href="/api/sessions/${r.id}/export.csv">CSV</a></td></tr>`).join('')
+        : '<tr><td class="muted">This presentation has not been run yet.</td></tr>';
+      P.$('#historyWrap').classList.remove('hidden');
+      P.$('#historyWrap').scrollIntoView({ behavior: 'smooth' });
+    }
+  } catch (err) { P.toast(err.message); }
+});
+load();
+</script>
+</body></html>

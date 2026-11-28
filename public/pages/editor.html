@@ -1,0 +1,213 @@
+<!doctype html><html lang="en"><head>
+<!--HEAD-->
+<title>Edit · {app}</title></head>
+<body>
+<header class="topbar">
+  <a class="logo" href="/dashboard" title="Back to my presentations"><span class="logo-mark"></span></a>
+  <input id="title" class="input" style="max-width:420px;background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.2);color:#fff;font-weight:600" aria-label="Presentation title">
+  <span class="save-state" id="saveState"></span>
+  <span class="spacer"></span>
+  <a class="btn sm" href="/dashboard" style="background:transparent;color:#fff;border-color:rgba(255,255,255,.3)">Done</a>
+  <button class="btn accent sm" id="present">Present</button>
+</header>
+<div class="editor">
+  <aside class="slide-list">
+    <div id="thumbs"></div>
+    <button class="btn" style="width:100%;min-width:150px" id="add">+ Add slide</button>
+  </aside>
+  <main class="edit-pane"><div class="card stack" id="pane"></div></main>
+</div>
+<script src="/js/common.js"></script>
+<script>
+const id = location.pathname.split('/').pop();
+let pres = null;
+let cur = 0;
+let saveTimer = null;
+const rid = () => Math.random().toString(36).slice(2, 10);
+
+const DEFAULTS = {
+  poll: () => ({ options: [{ id: rid(), text: '' }, { id: rid(), text: '' }, { id: rid(), text: '' }], allowMultiple: false }),
+  quiz: () => ({ options: [{ id: rid(), text: '' }, { id: rid(), text: '' }, { id: rid(), text: '' }, { id: rid(), text: '' }], correct: 0, timeLimit: 20, points: 1000 }),
+  wordcloud: () => ({ maxEntries: 3 }),
+  open: () => ({ maxEntries: 1 }),
+  scale: () => ({ statements: ['', ''], min: 1, max: 5, minLabel: 'Strongly disagree', maxLabel: 'Strongly agree' }),
+  qa: () => ({ allowAnonymous: true }),
+  content: () => ({ body: '' }),
+  leaderboard: () => ({ question: 'Leaderboard' }),
+};
+
+P.brand();
+P.api('GET', `/api/presentations/${id}`).then((p) => {
+  pres = p;
+  P.$('#title').value = p.title;
+  if (!pres.slides.length) pres.slides.push({ id: rid(), type: 'poll', question: '', ...DEFAULTS.poll() });
+  renderThumbs(); renderPane();
+}).catch(() => { location.href = '/dashboard'; });
+
+function save(now) {
+  clearTimeout(saveTimer);
+  P.$('#saveState').textContent = 'Saving…';
+  const run = async () => {
+    try {
+      await P.api('PUT', `/api/presentations/${id}`, { title: P.$('#title').value, slides: pres.slides });
+      P.$('#saveState').textContent = 'All changes saved';
+    } catch (e) { P.$('#saveState').textContent = 'Not saved: ' + e.message; }
+  };
+  if (now) return run();
+  saveTimer = setTimeout(run, 700);
+  return null;
+}
+P.$('#title').addEventListener('input', () => save());
+
+function renderThumbs() {
+  P.$('#thumbs').innerHTML = pres.slides.map((s, i) => `
+    <div class="slide-thumb ${i === cur ? 'on' : ''}" data-i="${i}">
+      <div class="n">${i + 1} · ${P.TYPE_INFO[s.type].label}</div>
+      <div class="t">${P.esc(s.question || 'Untitled')}</div>
+      <div class="tools">
+        <button data-move="-1" title="Move up">↑</button><button data-move="1" title="Move down">↓</button>
+        <button data-copy title="Duplicate">⧉</button><button data-del title="Delete">✕</button>
+      </div>
+    </div>`).join('');
+}
+
+P.$('#thumbs').addEventListener('click', (e) => {
+  const t = e.target.closest('.slide-thumb');
+  if (!t) return;
+  const i = +t.dataset.i;
+  const b = e.target.closest('button');
+  if (b && b.dataset.move) {
+    const j = i + +b.dataset.move;
+    if (j < 0 || j >= pres.slides.length) return;
+    [pres.slides[i], pres.slides[j]] = [pres.slides[j], pres.slides[i]];
+    cur = j; save();
+  } else if (b && 'copy' in b.dataset) {
+    const copy = JSON.parse(JSON.stringify(pres.slides[i]));
+    copy.id = rid();
+    (copy.options || []).forEach((o) => { o.id = rid(); });
+    pres.slides.splice(i + 1, 0, copy); cur = i + 1; save();
+  } else if (b && 'del' in b.dataset) {
+    if (pres.slides.length === 1) return P.toast('A presentation needs at least one slide.');
+    pres.slides.splice(i, 1); cur = Math.min(cur, pres.slides.length - 1); save();
+  } else cur = i;
+  renderThumbs(); renderPane();
+  return undefined;
+});
+
+P.$('#add').onclick = () => {
+  pres.slides.splice(cur + 1, 0, { id: rid(), type: 'poll', question: '', ...DEFAULTS.poll() });
+  cur += 1; save(); renderThumbs(); renderPane();
+  P.$('#q') && P.$('#q').focus();
+};
+
+function changeType(type) {
+  const s = pres.slides[cur];
+  const keep = { id: s.id, type, question: s.question };
+  const d = DEFAULTS[type]();
+  // Keep options when switching between poll and quiz.
+  if ((type === 'poll' || type === 'quiz') && s.options) d.options = s.options;
+  pres.slides[cur] = { ...d, ...keep, question: s.question || d.question || '' };
+  save(); renderThumbs(); renderPane();
+}
+
+function renderPane() {
+  const s = pres.slides[cur];
+  const types = Object.keys(P.TYPE_INFO);
+  let html = `
+    <div><label class="field">Slide type</label><div class="type-picker">${types.map((t) => `
+      <button type="button" data-type="${t}" class="${s.type === t ? 'on' : ''}">${P.TYPE_INFO[t].label}<span>${P.TYPE_INFO[t].hint}</span></button>`).join('')}</div></div>
+    <div><label class="field" for="q">${s.type === 'content' ? 'Heading' : s.type === 'leaderboard' ? 'Title' : 'Question'}</label>
+      <input class="input" id="q" maxlength="300" value="${P.esc(s.question)}" placeholder="${s.type === 'content' ? 'e.g. Welcome!' : 'Type your question'}"></div>`;
+
+  if (s.type === 'poll' || s.type === 'quiz') {
+    html += `<div><label class="field">Options${s.type === 'quiz' ? ' <span class="muted small">(select the correct answer)</span>' : ''}</label>
+      <div id="opts">${s.options.map((o, i) => `<div class="opt-row">
+        ${s.type === 'quiz' ? `<input type="radio" name="correct" value="${i}" ${s.correct === i ? 'checked' : ''} title="Correct answer">` : ''}
+        <input class="input" data-opt="${i}" maxlength="150" value="${P.esc(o.text)}" placeholder="Option ${i + 1}">
+        <button class="btn sm ghost" data-rmopt="${i}" title="Remove">✕</button></div>`).join('')}</div>
+      ${s.options.length < 8 ? '<button class="btn sm" id="addOpt">+ Add option</button>' : ''}</div>`;
+  }
+  if (s.type === 'poll') {
+    html += `<label class="row"><input type="checkbox" id="multi" ${s.allowMultiple ? 'checked' : ''}> Allow participants to pick more than one</label>`;
+  }
+  if (s.type === 'quiz') {
+    html += `<div class="row"><div><label class="field" for="time">Time limit (seconds)</label><input class="input" id="time" type="number" min="5" max="300" value="${s.timeLimit}"></div>
+      <div><label class="field" for="pts">Points for a fast correct answer</label><input class="input" id="pts" type="number" min="100" max="5000" step="100" value="${s.points}"></div></div>
+      <p class="small muted">Correct answers earn between half and all of the points, depending on how fast people answer. Add a Leaderboard slide to show the standings.</p>`;
+  }
+  if (s.type === 'wordcloud' || s.type === 'open') {
+    html += `<div style="max-width:260px"><label class="field" for="max">Entries per participant</label><input class="input" id="max" type="number" min="1" max="10" value="${s.maxEntries}"></div>`;
+  }
+  if (s.type === 'scale') {
+    html += `<div><label class="field">Statements to rate</label><div id="stmts">${s.statements.map((t, i) => `<div class="opt-row">
+        <input class="input" data-stmt="${i}" maxlength="150" value="${P.esc(t)}" placeholder="Statement ${i + 1}">
+        <button class="btn sm ghost" data-rmstmt="${i}">✕</button></div>`).join('')}</div>
+      ${s.statements.length < 10 ? '<button class="btn sm" id="addStmt">+ Add statement</button>' : ''}</div>
+      <div class="row">
+        <div style="width:90px"><label class="field" for="smin">From</label><input class="input" id="smin" type="number" min="0" max="9" value="${s.min}"></div>
+        <div style="flex:1"><label class="field" for="lmin">Low label</label><input class="input" id="lmin" maxlength="40" value="${P.esc(s.minLabel)}"></div>
+        <div style="width:90px"><label class="field" for="smax">To</label><input class="input" id="smax" type="number" min="1" max="10" value="${s.max}"></div>
+        <div style="flex:1"><label class="field" for="lmax">High label</label><input class="input" id="lmax" maxlength="40" value="${P.esc(s.maxLabel)}"></div>
+      </div>`;
+  }
+  if (s.type === 'qa') {
+    html += `<label class="row"><input type="checkbox" id="anon" ${s.allowAnonymous ? 'checked' : ''}> Let participants ask anonymously</label>
+      <p class="small muted">Participants send questions from their phones and upvote each other's. You can mark questions answered or hide them while presenting.</p>`;
+  }
+  if (s.type === 'content') {
+    html += `<div><label class="field" for="body">Message</label><textarea class="input" id="body" rows="6" maxlength="2000">${P.esc(s.body)}</textarea></div>`;
+  }
+  if (s.type === 'leaderboard') html += '<p class="muted">Shows the top 10 quiz scores so far. Each participant also sees their own rank on their phone.</p>';
+  P.$('#pane').innerHTML = html;
+}
+
+const pane = P.$('#pane');
+pane.addEventListener('click', (e) => {
+  const s = pres.slides[cur];
+  const t = e.target.closest('button');
+  if (!t) return;
+  if (t.dataset.type) return changeType(t.dataset.type);
+  if (t.id === 'addOpt') { s.options.push({ id: rid(), text: '' }); }
+  else if (t.dataset.rmopt != null) {
+    if (s.options.length <= 2) return P.toast('Keep at least two options.');
+    const i = +t.dataset.rmopt;
+    s.options.splice(i, 1);
+    if (s.type === 'quiz') s.correct = s.correct === i ? 0 : s.correct > i ? s.correct - 1 : s.correct;
+  } else if (t.id === 'addStmt') s.statements.push('');
+  else if (t.dataset.rmstmt != null) {
+    if (s.statements.length <= 1) return undefined;
+    s.statements.splice(+t.dataset.rmstmt, 1);
+  } else return undefined;
+  save(); renderPane();
+  return undefined;
+});
+pane.addEventListener('input', (e) => {
+  const s = pres.slides[cur];
+  const el = e.target;
+  if (el.id === 'q') { s.question = el.value; renderThumbs(); }
+  else if (el.dataset.opt != null) s.options[+el.dataset.opt].text = el.value;
+  else if (el.dataset.stmt != null) s.statements[+el.dataset.stmt] = el.value;
+  else if (el.name === 'correct') s.correct = +el.value;
+  else if (el.id === 'multi') s.allowMultiple = el.checked;
+  else if (el.id === 'anon') s.allowAnonymous = el.checked;
+  else if (el.id === 'time') s.timeLimit = +el.value;
+  else if (el.id === 'pts') s.points = +el.value;
+  else if (el.id === 'max') s.maxEntries = +el.value;
+  else if (el.id === 'smin') s.min = +el.value;
+  else if (el.id === 'smax') s.max = +el.value;
+  else if (el.id === 'lmin') s.minLabel = el.value;
+  else if (el.id === 'lmax') s.maxLabel = el.value;
+  else if (el.id === 'body') s.body = el.value;
+  else return;
+  save();
+});
+
+P.$('#present').onclick = async () => {
+  await save(true);
+  try {
+    const r = await P.api('POST', `/api/presentations/${id}/start`);
+    location.href = '/present/' + r.code;
+  } catch (e) { P.toast(e.message); }
+};
+</script>
+</body></html>

@@ -1,0 +1,249 @@
+<!doctype html><html lang="en"><head>
+<!--HEAD-->
+<meta name="theme-color" content="#0b1f3a">
+<title>Join · {app}</title></head>
+<body class="participant">
+<header class="p-head"><span class="logo-mark"></span><b data-brand="app"></b><span class="spacer"></span><span class="small" id="sessTitle" style="opacity:.8;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span></header>
+<main class="p-main" id="main"></main>
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script>
+P.brand();
+const main = P.$('#main');
+let code = (location.pathname.split('/')[2] || '').replace(/\D/g, '');
+const pid = P.pid();
+let socket = null;
+let view = null;
+let draft = {};     // in-progress answers (e.g. rating selections)
+let skew = 0;
+let tick = null;
+const QCOLORS = ['#0fa3a3', '#e2557a', '#4e6bdf', '#f2a516', '#7a52c7', '#2e9e5b', '#e8743b', '#3a8fd6'];
+
+function askCode(err) {
+  main.innerHTML = `<div class="card stack"><h2>Enter the code</h2><p class="muted">You'll find it at the top of the presenter's screen.</p>
+    <form id="f" class="stack"><input class="input" id="c" inputmode="numeric" maxlength="7" style="font-size:1.6rem;text-align:center;letter-spacing:4px" placeholder="123456" autofocus>
+    <div class="error">${P.esc(err || '')}</div><button class="btn primary lg" style="width:100%">Continue</button></form></div>`;
+  P.$('#f').onsubmit = (e) => {
+    e.preventDefault();
+    code = P.$('#c').value.replace(/\D/g, '');
+    if (code.length < 6) return;
+    history.replaceState(null, '', '/j/' + code);
+    askName();
+  };
+}
+
+function askName() {
+  const saved = P.store.get('pulse_name', '');
+  main.innerHTML = `<div class="card stack"><h2>What's your name?</h2><p class="muted">Shown on the leaderboard and next to your questions.</p>
+    <form id="f" class="stack"><input class="input" id="n" maxlength="24" value="${P.esc(saved)}" placeholder="Your name or nickname" autocomplete="nickname" autofocus>
+    <button class="btn primary lg" style="width:100%">Join session</button></form></div>`;
+  P.$('#f').onsubmit = (e) => {
+    e.preventDefault();
+    const name = P.$('#n').value.trim();
+    P.store.set('pulse_name', name);
+    connect(name);
+  };
+}
+
+function connect(name) {
+  main.innerHTML = '<div class="thanks muted">Connecting…</div>';
+  socket = io({ transports: ['websocket', 'polling'] });
+  const join = () => socket.emit('p:join', { code, pid, name }, (r) => {
+    if (r.error) { socket.disconnect(); askCode(r.error); return; }
+    setView(r.view);
+  });
+  socket.on('connect', join);
+  socket.on('p:view', setView);
+  socket.on('p:qa', (m) => { if (view && view.slide && view.slide.id === m.slideId) { view.questions = m.questions; renderQaList(); } });
+  socket.on('p:ended', () => { socket.disconnect(); clearInterval(tick); main.innerHTML = '<div class="thanks"><div class="big">👋</div><h2>Thanks for taking part!</h2><p class="muted">The session has ended.</p></div>'; });
+  socket.on('disconnect', () => { /* socket.io reconnects automatically */ });
+}
+
+function setView(v) {
+  const changed = !view || !view.slide || !v.slide || view.slide.id !== v.slide.id;
+  view = v;
+  if (v.quiz) skew = v.quiz.now - Date.now();
+  if (changed) draft = {};
+  P.$('#sessTitle').textContent = v.title;
+  render();
+}
+
+function send(data, onError) {
+  socket.emit('p:respond', { slideId: view.slide.id, data }, (r) => {
+    if (r.error) { P.toast(r.error); if (onError) onError(); return; }
+    view.mine = r.mine;
+    if (navigator.vibrate) navigator.vibrate(30);
+    render();
+  });
+}
+
+const header = (s) => `<h2>${P.esc(s.question || '')}</h2>`;
+const waitMsg = (msg) => `<div class="thanks"><div class="big">👀</div><h2>${msg}</h2><p class="muted">Keep your eyes on the screen.</p></div>`;
+
+function render() {
+  const keep = P.$('#t') ? P.$('#t').value : '';
+  renderInner();
+  if (keep && P.$('#t')) P.$('#t').value = keep;
+}
+
+function renderInner() {
+  clearInterval(tick);
+  const v = view;
+  const s = v.slide;
+  if (!s) { main.innerHTML = waitMsg('Waiting for the presenter'); return; }
+  const locked = v.locked;
+  let html = '';
+  switch (s.type) {
+    case 'content':
+      html = `<div class="card">${header(s)}<p style="white-space:pre-wrap">${P.esc(s.body)}</p></div>`; break;
+    case 'poll': {
+      const mine = v.mine ? v.mine.choices : [];
+      const sel = draft.choices || mine;
+      html = header(s) + (s.allowMultiple ? '<p class="muted small">Pick all that apply.</p>' : '') +
+        s.options.map((o, i) => `<button class="choice ${sel.includes(i) ? 'on' : ''}" data-c="${i}" ${locked ? 'disabled' : ''}>${P.esc(o.text || `Option ${i + 1}`)}</button>`).join('') +
+        (s.allowMultiple ? `<button class="btn primary lg" style="width:100%" id="submit" ${locked ? 'disabled' : ''}>${v.mine ? 'Update vote' : 'Submit'}</button>` : '') +
+        (v.mine ? '<p class="muted small" style="text-align:center">✓ Vote received. You can change it until voting closes.</p>' : '') +
+        (locked ? '<p class="error" style="text-align:center">Voting is closed.</p>' : '');
+      break;
+    }
+    case 'quiz': return renderQuiz();
+    case 'wordcloud':
+    case 'open': {
+      const items = v.mine ? v.mine.items : [];
+      const left = s.maxEntries - items.length;
+      const isCloud = s.type === 'wordcloud';
+      html = header(s) + (left > 0 && !locked ? `<form id="f" class="stack">
+        ${isCloud ? `<input class="input" id="t" maxlength="30" placeholder="Type a word or short phrase" autocomplete="off" style="font-size:1.1rem">`
+          : `<textarea class="input" id="t" maxlength="500" rows="4" placeholder="Type your answer"></textarea>`}
+        <button class="btn primary lg" style="width:100%">Submit</button>
+        <p class="small muted" style="text-align:center">${left} ${left === 1 ? 'entry' : 'entries'} left</p></form>` : '') +
+        (items.length ? `<div class="card" style="margin-top:12px"><div class="small muted">Your ${isCloud ? 'words' : 'answers'}</div>${items.map((x) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)">${P.esc(x)}</div>`).join('')}</div>` : '') +
+        (left <= 0 ? '<p class="muted" style="text-align:center;margin-top:16px">✓ Thanks! Watch the screen.</p>' : '') +
+        (locked ? '<p class="error" style="text-align:center">Answers are closed.</p>' : '');
+      break;
+    }
+    case 'scale': {
+      const ratings = draft.ratings || (v.mine ? v.mine.ratings.slice() : s.statements.map(() => null));
+      draft.ratings = ratings;
+      const nums = []; for (let n = s.min; n <= s.max; n++) nums.push(n);
+      html = header(s) + s.statements.map((t, i) => `<div class="card" style="margin-bottom:10px"><div style="font-weight:600;margin-bottom:8px">${P.esc(t)}</div>
+        <div class="rate-row">${nums.map((n) => `<button data-r="${i}" data-n="${n}" class="${ratings[i] === n ? 'on' : ''}" ${locked ? 'disabled' : ''}>${n}</button>`).join('')}</div>
+        <div class="row small muted" style="justify-content:space-between;margin-top:4px"><span>${P.esc(s.minLabel)}</span><span>${P.esc(s.maxLabel)}</span></div></div>`).join('') +
+        `<button class="btn primary lg" style="width:100%" id="submit" ${locked ? 'disabled' : ''}>${v.mine ? 'Update' : 'Submit'}</button>` +
+        (v.mine ? '<p class="muted small" style="text-align:center">✓ Received. You can update until it closes.</p>' : '');
+      break;
+    }
+    case 'qa':
+      html = header(s) + (locked ? '<p class="error">Questions are closed.</p>' : `<form id="f" class="stack card">
+        <textarea class="input" id="t" maxlength="280" rows="3" placeholder="Ask a question"></textarea>
+        <div class="row">${s.allowAnonymous ? '<label class="row small"><input type="checkbox" id="anon"> Ask anonymously</label>' : ''}<span class="spacer"></span>
+        <button class="btn primary">Send</button></div></form>`) + '<div class="p-qa qa-list" id="qa" style="margin-top:14px"></div>';
+      main.innerHTML = html;
+      renderQaList();
+      return undefined;
+    case 'leaderboard':
+      html = `<div class="thanks"><div class="big">🏆</div><h2>${v.rank ? `You're in position ${v.rank}` : 'Leaderboard'}</h2>
+        <p style="font-size:1.4rem;font-weight:800;color:var(--accent)">${v.score || 0} points</p><p class="muted">See the full leaderboard on the screen.</p></div>`;
+      break;
+    default: html = waitMsg('Look at the screen');
+  }
+  main.innerHTML = html;
+  return undefined;
+}
+
+function renderQaList() {
+  const el = P.$('#qa');
+  if (!el) return;
+  const qs = view.questions || [];
+  el.innerHTML = qs.length ? qs.map((x) => `<div class="qa-item ${x.answered ? 'answered' : ''}">
+    <button class="vote ${x.voted ? 'on' : ''}" data-v="${x.id}" aria-label="Upvote">▲ ${x.votes}</button>
+    <div class="txt" style="font-size:1rem">${P.esc(x.text)}<div class="who">${x.mine ? 'You' : x.author ? P.esc(x.author) : 'Anonymous'}${x.answered ? ' · answered' : ''}</div></div></div>`).join('')
+    : '<p class="muted" style="text-align:center">No questions yet. Be the first!</p>';
+}
+
+function renderQuiz() {
+  const v = view;
+  const s = v.slide;
+  const q = v.quiz || { phase: 'ready' };
+  const mine = v.mine;
+  if (q.phase === 'ready') { main.innerHTML = waitMsg('Quiz question coming up'); return; }
+  if (q.phase === 'revealed') {
+    const right = mine && mine.choice === q.correct;
+    main.innerHTML = `<div class="thanks"><div class="big">${!mine ? '⏱️' : right ? '🎉' : '😅'}</div>
+      <h2>${!mine ? 'No answer this time' : right ? 'Correct!' : 'Not quite'}</h2>
+      ${right ? `<p style="font-size:1.4rem;font-weight:800;color:var(--ok)">+${q.gained} points</p>` : ''}
+      <p class="muted">Correct answer: <b>${P.esc(s.options[q.correct].text)}</b></p>
+      <div class="card" style="margin-top:16px"><div class="small muted">Your total</div><div style="font-size:1.6rem;font-weight:800">${q.score} pts</div>
+      ${q.rank ? `<div class="muted">Position ${q.rank}</div>` : ''}</div></div>`;
+    return;
+  }
+  if (mine) { main.innerHTML = '<div class="thanks"><div class="big">✅</div><h2>Answer locked in</h2><p class="muted">Wait for the reveal on the screen.</p></div>'; return; }
+  if (q.phase === 'closed') { main.innerHTML = waitMsg("Time's up"); return; }
+  const draw = () => {
+    const t = Date.now() + skew;
+    const pre = Math.ceil((q.startedAt - t) / 1000);
+    const left = Math.max(0, Math.ceil((q.endsAt - t) / 1000));
+    const timerEl = P.$('#qtimer');
+    if (pre > 0) {
+      main.innerHTML = `<div class="thanks"><h2>${P.esc(s.question)}</h2><div class="timer" style="font-size:5rem">${pre}</div><p class="muted">Get ready…</p></div>`;
+      return;
+    }
+    if (!timerEl) {
+      main.innerHTML = `<div class="row" style="margin-bottom:8px"><span class="spacer"></span><span class="timer" id="qtimer" style="font-size:2rem"></span></div>${header(s)}
+        <div class="quiz-grid">${s.options.map((o, i) => `<button class="choice" data-q="${i}" style="background:${QCOLORS[i % 8]}">${P.esc(o.text || `Option ${i + 1}`)}</button>`).join('')}</div>`;
+    }
+    P.$('#qtimer').textContent = left;
+    if (left <= 0) { clearInterval(tick); P.$$('[data-q]').forEach((b) => { b.disabled = true; }); }
+  };
+  draw();
+  tick = setInterval(draw, 200);
+}
+
+main.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled || !view || !view.slide) return;
+  const s = view.slide;
+  if (b.dataset.c != null) {
+    const i = +b.dataset.c;
+    if (s.allowMultiple) {
+      const cur = draft.choices || (view.mine ? view.mine.choices.slice() : []);
+      draft.choices = cur.includes(i) ? cur.filter((x) => x !== i) : [...cur, i];
+      render();
+    } else send({ choices: [i] });
+  } else if (b.id === 'submit' && s.type === 'poll') {
+    if (!(draft.choices || []).length) return P.toast('Pick at least one option.');
+    send({ choices: draft.choices });
+  } else if (b.dataset.r != null) {
+    draft.ratings[+b.dataset.r] = +b.dataset.n; render();
+  } else if (b.id === 'submit' && s.type === 'scale') {
+    send({ ratings: draft.ratings });
+  } else if (b.dataset.q != null) {
+    P.$$('[data-q]').forEach((x) => { x.disabled = true; });
+    b.classList.add('on'); b.disabled = false;
+    send({ choice: +b.dataset.q });
+  } else if (b.dataset.v) {
+    socket.emit('p:vote', { id: b.dataset.v }, (r) => { if (r.error) P.toast(r.error); });
+  }
+  return undefined;
+});
+main.addEventListener('submit', (e) => {
+  if (!view || !view.slide) return;
+  e.preventDefault();
+  const s = view.slide;
+  const t = P.$('#t');
+  const text = t.value.trim();
+  if (!text) return;
+  if (s.type === 'qa') {
+    socket.emit('p:ask', { text, anonymous: P.$('#anon') && P.$('#anon').checked }, (r) => {
+      if (r.error) return P.toast(r.error);
+      t.value = ''; P.toast('Question sent'); return undefined;
+    });
+  } else {
+    t.value = '';
+    send({ text }, () => { if (P.$('#t')) P.$('#t').value = text; });
+  }
+});
+
+if (!code) askCode(); else askName();
+</script>
+</body></html>
